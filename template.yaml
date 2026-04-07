@@ -1,0 +1,36 @@
+sections:
+  - key: title
+    label: "タイトル"
+    instruction: "記事の内容を端的に表す日本語タイトル。40字以内"
+  - key: overview
+    label: "概要"
+    instruction: "この記事の内容を100字程度の1文で簡潔にまとめる。背景や詳細には踏み込まず、何について書かれた記事かを端的に伝える"
+  - key: background
+    label: "背景"
+    instruction: "この記事が書かれた背景・文脈を調査・推測して説明。非技術者にもわかる言葉で。参考文献があれば記載"
+  - key: purpose
+    label: "記事の目的"
+    instruction: "この記事が何を達成しようとしているかを明確に記載"
+  - key: summary
+    label: "結果の要旨"
+    instruction: "主要な結論・発見を箇条書き3-5点で"
+  - key: approach
+    label: "アプローチ・視点の特徴"
+    instruction: "手法やアプローチの特徴。Mermaid記法のフローチャートやシーケンス図を必ず1つ以上含める"
+    include_diagram: true
+  - key: results
+    label: "結果と効果"
+    instruction: "具体的な結果・効果・数値があれば記載"
+  - key: conclusion
+    label: "まとめ・所感"
+    instruction: "記事全体のまとめと、技術的な所感"
+  - key: qa
+    label: "質疑応答"
+    instruction: "読者向けの素朴な疑問3つ＋発表時に聞かれそうな質問3つ、それぞれ回答付き"
+
+settings:
+  language: "ja"
+  audience: "非技術者にもわかるように"
+  style: "Qiitaブログ投稿風。短めの章・節構成"
+  references: "各セクション末尾に関連する参考文献・URLを記載"
+  diagrams: "Mermaid記法を使用"
