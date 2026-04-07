@@ -1,0 +1,2 @@
+# Medium記事URLを1行に1つ記載
+# https://medium.com/example/article-1
