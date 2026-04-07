@@ -66,16 +66,26 @@ notion_poster.py ──(Notion API)──► Notionデータベースにペー�
 |--------|------|
 | `ANTHROPIC_API_KEY` | Claude API認証キー |
 | `NOTION_API_KEY` | Notion Integration APIキー |
-| `NOTION_DATABASE_ID` | 投稿先NotionデータベースのID（`298a2482128f8054b5a6d80430c260e0`）|
-| `MEDIUM_COOKIE` | Mediumの認証Cookie（`sid=...`形式）|
+| `NOTION_DATABASE_ID` | 投稿先NotionデータベースのID |
+| `MEDIUM_COOKIE` | Mediumの認証Cookie（`sid=<value>; uid=<value>`形式。ブラウザのDevToolsからコピー）|
 
 `python-dotenv`で読み込み、未設定の必須変数があればエラーで停止する。
+
+**ログ設定**: Pythonの`logging`モジュールを使用。INFO以上をstdoutに出力。
+
+| レベル | 用途 |
+|--------|------|
+| INFO | 処理開始・完了・進捗（「3/10件目を処理中...」）|
+| WARNING | 記事スキップ（ペイウォール、Cookie期限切れ等）|
+| ERROR | API呼び出し失敗、パースエラー |
 
 ### fetcher.py — 記事取得
 
 **責務**: Medium記事のHTMLを取得し、本文とメタ情報を抽出する。
 
-**認証方式**: `requests.Session`にMediumの`sid` Cookieをセットしてリクエスト。`.env`の`MEDIUM_COOKIE`に`sid=<value>`形式で設定。
+**認証方式**: `requests.Session`にMediumのCookieをセットしてリクエスト。`.env`の`MEDIUM_COOKIE`にブラウザDevToolsからコピーした値を設定（`sid`と`uid`が必要）。
+
+**Cookie検証**: バッチ処理開始前に、既知のMedium記事（任意の公開記事）にアクセスしてCookieの有効性を確認する。無効な場合はエラーで停止し、再設定を促す。
 
 **抽出対象**:
 - タイトル
@@ -92,10 +102,9 @@ notion_poster.py ──(Notion API)──► Notionデータベースにペー�
 class Article:
     title: str
     author: str
-    date: str
+    date: str          # ISO 8601形式（"2026-04-07"）
     url: str
     body: str
-    reading_time: str
 ```
 
 **エラー処理**:
@@ -153,7 +162,31 @@ settings:
   diagrams: "Mermaid記法を使用"
 ```
 
-**出力形式**: 各セクションをキー付きの辞書として返す。Claude APIのレスポンスをパースし、セクションごとに分割する。
+**出力形式**: Claude APIにJSON形式で出力するよう指示する。レスポンスからJSONブロックを抽出し、`dict[str, str]`として返す。
+
+**パース方式**:
+1. プロンプトで「以下のJSON形式で出力してください」と指示し、セクションのキーを明示する
+2. レスポンスから```json ... ```ブロックを正規表現で抽出
+3. `json.loads()`でパース。パース失敗時は1回リトライ（プロンプトにエラーを含めて再リクエスト）
+4. 必須セクション（title, background, purpose）が欠けている場合はエラーとしてスキップ
+
+**出力JSON例**:
+```json
+{
+  "title": "記事タイトル",
+  "background": "## 背景\n本文...\n\n**参考文献**\n- [リンク](url)",
+  "purpose": "## 記事の目的\n本文...",
+  "summary": "## 結果の要旨\n- 要点1\n- 要点2",
+  "approach": "## アプローチ\n本文...\n\n```mermaid\ngraph TD\n  A-->B\n```",
+  "results": "## 結果と効果\n本文...",
+  "conclusion": "## まとめ・所感\n本文...",
+  "qa": "## 質疑応答\n### Q1: ...\nA1: ..."
+}
+```
+
+各セクションの値はMarkdown形式の文字列。見出し・箇条書き・Mermaidコードブロック等を含む。
+
+**本文の入力制限**: 記事本文は50,000文字を上限とし、超過時は先頭50,000文字に切り詰める。切り詰めが発生した場合はWARNINGログを出力する。
 
 ### notion_poster.py — Notion投稿
 
@@ -173,14 +206,28 @@ settings:
 
 **ページ本文のBlock構成**:
 
-各セクションを以下のNotionブロックに変換する:
+各セクションのMarkdown文字列を以下のルールでNotionブロックに変換する。変換は自前で実装する（外部ライブラリは使わない）。
 
-- セクション見出し → `heading_2`ブロック
-- 本文テキスト → `paragraph`ブロック（Notion APIの2000文字制限に対応し、長文は分割）
-- Mermaid図 → `code`ブロック（language: `"mermaid"`）
-- 箇条書き → `bulleted_list_item`ブロック
-- 参考文献 → セクション末尾に`bulleted_list_item`で配置
-- 質疑応答 → `toggle`ブロック（質問をトグル見出し、回答を内部に格納）
+**Markdown → Notionブロック変換ルール**:
+
+| Markdownパターン | Notionブロック | 備考 |
+|------------------|---------------|------|
+| `## 見出し` | `heading_2` | セクション見出し |
+| `### 見出し` | `heading_3` | サブ見出し |
+| 通常テキスト | `paragraph` | 2000文字超は分割 |
+| `- 項目` | `bulleted_list_item` | 箇条書き |
+| ` ```mermaid ... ``` ` | `code`（language: `"mermaid"`）| 図 |
+| ` ```他 ... ``` ` | `code`（対応language）| コードブロック |
+| `**太字**` | `bold`アノテーション付きrich_text | inline |
+| `[テキスト](URL)` | `link`付きrich_text | inline |
+
+**Q&Aセクションの変換**: 質疑応答セクションは`### Q1: 質問文`を`toggle`ブロックの見出しとし、回答を`toggle`の子ブロック（`paragraph`）として格納する。
+
+**100ブロック制限への対応**: ブロック配列を100個ごとに分割し、Notion APIの`append_block_children`を複数回呼び出す。途中で失敗した場合、作成済みのページは残し（部分的な内容が見える状態）、エラーログを出力してスキップする。
+
+**重複チェック**: 投稿前にNotionデータベースをURLプロパティで検索し、同一URLのページが既に存在する場合はスキップしてINFOログを出力する。
+
+**API呼び出し間隔**: Notion APIへのリクエスト間に1秒のインターバルを設ける。Claude APIは1記事ずつ順次処理するため、追加のスロットリングは不要（レート制限ヘッダーで429が返った場合は`Retry-After`に従う）。
 
 ### main.py — バッチ実行
 
@@ -206,10 +253,10 @@ python main.py --url https://...  # 単一URL指定も可能
 ## 環境変数（.env.example）
 
 ```
-ANTHROPIC_API_KEY=sk-ant-...
-NOTION_API_KEY=ntn_...
-NOTION_DATABASE_ID=298a2482128f8054b5a6d80430c260e0
-MEDIUM_COOKIE=sid=...
+ANTHROPIC_API_KEY=your-anthropic-api-key
+NOTION_API_KEY=your-notion-api-key
+NOTION_DATABASE_ID=your-notion-database-id
+MEDIUM_COOKIE=sid=your-sid-value; uid=your-uid-value
 ```
 
 ## 依存パッケージ（requirements.txt）
@@ -225,7 +272,9 @@ pyyaml>=6.0.0
 
 ## 制約・注意事項
 
-- Mediumの有料記事取得にはブラウザからコピーしたCookie（`sid`）が必要。有効期限切れ時は手動で再設定する
+- Mediumの有料記事取得にはブラウザからコピーしたCookie（`sid`, `uid`）が必要。有効期限切れ時は手動で再設定する。起動時にCookie有効性を自動検証する
 - MediumのHTML構造が変更された場合、`fetcher.py`の抽出ロジックの修正が必要
-- Notion APIのブロック追加は1リクエストあたり100ブロックまで。長い要約は複数回に分けてリクエストする
-- Claude APIのコンテキスト長に収まるよう、記事本文は必要に応じて先頭部分を優先的に使用する
+- Notion APIのブロック追加は1リクエストあたり100ブロックまで。100個ごとに分割して複数回リクエストする
+- Claude APIへの入力は記事本文50,000文字を上限とし、超過時は先頭を優先して切り詰める
+- Notion APIへのリクエスト間に1秒のインターバルを設け、レート制限を回避する
+- Claude APIで429が返った場合は`Retry-After`ヘッダーに従ってリトライする
