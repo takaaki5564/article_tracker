@@ -205,11 +205,7 @@ def create_notion_page(client: Client, database_id: str,
     properties = {
         "Name": {"title": [{"text": {"content": summary.get("title", "Untitled")}}]},
         "URL": {"url": article_url},
-        "Author": {"rich_text": [{"text": {"content": author}}]},
-        "Status": {"select": {"name": "Done"}},
     }
-    if date:
-        properties["Published"] = {"date": {"start": date}}
 
     all_blocks = []
 
