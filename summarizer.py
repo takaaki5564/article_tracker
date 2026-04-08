@@ -11,6 +11,9 @@ REQUIRED_SECTIONS = ["title", "overview", "background", "purpose"]
 MAX_BODY_LENGTH = 50_000
 MODEL = "claude-sonnet-4-6"
 
+# Section delimiter used to split Claude's response
+SECTION_DELIMITER = "<!-- SECTION: {} -->"
+
 
 def load_template(template_path: str) -> dict:
     with open(template_path, "r", encoding="utf-8") as f:
@@ -32,8 +35,11 @@ def build_prompt(title: str, author: str, body: str,
         for s in sections
     )
 
-    keys = [s["key"] for s in sections]
-    json_skeleton = ", ".join(f'"{k}": "..."' for k in keys)
+    # Build output format example with delimiters
+    output_example = ""
+    for s in sections:
+        output_example += f'{SECTION_DELIMITER.format(s["key"])}\n'
+        output_example += f'（ここに{s["label"]}の内容をMarkdownで記述）\n\n'
 
     rules_text = ""
     if rules:
@@ -62,26 +68,24 @@ def build_prompt(title: str, author: str, body: str,
 {section_instructions}
 
 ## 出力形式
-以下のJSON形式で出力してください。各セクションの値はMarkdown形式の文字列です。
-見出し（##, ###）、箇条書き（-）、Mermaidコードブロック、太字（**）、リンク（[text](url)）を適宜使用してください。
+以下の形式で出力してください。各セクションは「<!-- SECTION: キー名 -->」で区切ってください。
+各セクションの内容はMarkdown形式です。見出し（##, ###）、箇条書き（-）、Mermaidコードブロック、太字（**）、リンク（[text](url)）を適宜使用してください。
 
-```json
-{{{json_skeleton}}}
-```"""
+{output_example}"""
 
 
 def parse_response(response_text: str) -> dict | None:
-    pattern = r"```json\s*\n?(.*?)\n?\s*```"
-    match = re.search(pattern, response_text, re.DOTALL)
-    if not match:
-        logger.error("No JSON block found in response")
+    """セクション区切りマーカーを使ってレスポンスをパース"""
+    pattern = r"<!-- SECTION: (\w+) -->\s*\n(.*?)(?=<!-- SECTION:|\Z)"
+    matches = re.findall(pattern, response_text, re.DOTALL)
+
+    if not matches:
+        logger.error("No section delimiters found in response")
         return None
 
-    try:
-        data = json.loads(match.group(1))
-    except json.JSONDecodeError as e:
-        logger.error(f"JSON parse error: {e}")
-        return None
+    data = {}
+    for key, content in matches:
+        data[key] = content.strip()
 
     missing = [k for k in REQUIRED_SECTIONS if k not in data]
     if missing:
@@ -112,7 +116,7 @@ def summarize(api_key: str, article_title: str, author: str, body: str,
                 return result
             if attempt == 0:
                 logger.warning("Parse failed, retrying with error context")
-                prompt += "\n\n前回の出力がJSONとしてパースできませんでした。正しいJSON形式で再出力してください。"
+                prompt += "\n\n前回の出力でセクション区切り「<!-- SECTION: キー名 -->」が見つかりませんでした。必ず各セクションの前にこの区切りを入れてください。"
         except anthropic.RateLimitError as e:
             retry_after = int(e.response.headers.get("retry-after", 60))
             logger.warning(f"Rate limited, waiting {retry_after}s")

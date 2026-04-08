@@ -1,2 +1,10 @@
 # Medium記事URLを1行に1つ記載
 # https://medium.com/example/article-1
+https://medium.com/graph-praxis/property-graphs-vs-rigid-ontologies-choosing-the-right-foundation-for-enterprise-ai-memory-defe5df2ae95
+https://medium.com/@reenamaritapinto/ontology-in-microsoft-fabric-the-semantic-layer-that-finally-makes-ai-useful-bbb786ec7501
+https://medium.com/graph-praxis/property-graphs-vs-rigid-ontologies-choosing-the-right-foundation-for-enterprise-ai-memory-defe5df2ae95
+https://medium.com/data-science-collective/how-to-generate-3d-models-from-images-with-python-b92b7d549801
+https://medium.com/@grom_65116/inside-palantirs-agent-platform-architecture-how-to-build-enterprise-ai-on-open-source-b529ec763058
+https://medium.com/@dallemang/does-an-ontology-need-an-interpreter-cc624e8c4f3f
+https://evoailabs.medium.com/agentic-rl-frameworks-torchforge-ace-verl-3dd116b987dc
+https://medium.com/@balajibal/palantirs-real-secret-sauce-ontologies-15419c03ec3b

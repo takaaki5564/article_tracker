@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 
 MODEL = "claude-sonnet-4-6"
 
+SECTION_DELIMITER = "<!-- SECTION: {} -->"
+
 
 def load_rules(rules_path: str = "review_rules.yaml") -> list[dict]:
     try:
@@ -42,13 +44,18 @@ def save_new_rules(new_rules: list[dict], rules_path: str = "review_rules.yaml")
 
 
 def build_review_prompt(summary: dict, rules: list[dict]) -> str:
-    summary_json = json.dumps(summary, ensure_ascii=False, indent=2)
+    # Format summary as section-delimited text for readability
+    summary_text = ""
+    for key, value in summary.items():
+        summary_text += f"<!-- SECTION: {key} -->\n{value}\n\n"
 
     rules_text = ""
     if rules:
         rules_text = "\n## 過去に発見された修正パターン（同じ問題が残っていないか確認してください）\n"
         for r in rules:
             rules_text += f'- {r["pattern"]} → {r["fix"]}\n'
+
+    keys_list = list(summary.keys())
 
     return f"""あなたは技術記事の日本語要約をレビューする専門家です。
 以下の要約を5つの観点でレビューし、修正版を出力してください。
@@ -62,43 +69,71 @@ def build_review_prompt(summary: dict, rules: list[dict]) -> str:
 {rules_text}
 
 ## レビュー対象の要約
-```json
-{summary_json}
-```
+{summary_text}
 
 ## 出力形式
-以下のJSON形式で出力してください。
+以下の3パートに分けて出力してください。
 
-```json
-{{
-  "revised_summary": {{修正済みの要約。元の要約と同じキー構成}},
-  "review_notes": ["修正点1の説明", "修正点2の説明", ...],
-  "new_rules": [
-    {{"pattern": "今回発見した汎用的な問題パターン", "fix": "修正方法"}},
-    ...
-  ]
-}}
-```
+### パート1: 修正済み要約
+元の要約と同じセクション区切り「<!-- SECTION: キー名 -->」を使って修正版を出力。
+修正不要なセクションもそのまま含めてください。
+セクションキーは: {', '.join(keys_list)}
 
-修正不要なセクションもrevised_summaryにそのまま含めてください。
-new_rulesには今回の記事固有でない、汎用的に適用できる修正パターンのみ記載してください。修正がなければ空配列にしてください。"""
+### パート2: 修正メモ
+<!-- REVIEW_NOTES -->
+- 修正点1の説明
+- 修正点2の説明
+
+### パート3: 新規ルール（汎用的なものがあれば）
+<!-- NEW_RULES -->
+- pattern: 問題パターン | fix: 修正方法
+
+汎用的なルールがなければ「なし」と記載してください。"""
 
 
 def parse_review_response(response_text: str) -> dict | None:
-    pattern = r"```json\s*\n?(.*?)\n?\s*```"
-    match = re.search(pattern, response_text, re.DOTALL)
-    if not match:
-        logger.error("No JSON block found in review response")
+    """レビューレスポンスをパースして修正済み要約・メモ・新ルールを返す"""
+    # Extract revised summary sections
+    section_pattern = r"<!-- SECTION: (\w+) -->\s*\n(.*?)(?=<!-- SECTION:|\Z|<!-- REVIEW_NOTES|<!-- NEW_RULES)"
+    matches = re.findall(section_pattern, response_text, re.DOTALL)
+
+    if not matches:
+        logger.error("No section delimiters found in review response")
         return None
-    try:
-        data = json.loads(match.group(1))
-    except json.JSONDecodeError as e:
-        logger.error(f"Review JSON parse error: {e}")
-        return None
-    if "revised_summary" not in data:
-        logger.error("Review response missing 'revised_summary'")
-        return None
-    return data
+
+    revised_summary = {}
+    for key, content in matches:
+        revised_summary[key] = content.strip()
+
+    # Extract review notes
+    review_notes = []
+    notes_match = re.search(r"<!-- REVIEW_NOTES -->\s*\n(.*?)(?=<!-- NEW_RULES|\Z)", response_text, re.DOTALL)
+    if notes_match:
+        for line in notes_match.group(1).strip().split("\n"):
+            line = line.strip().lstrip("- ").strip()
+            if line:
+                review_notes.append(line)
+
+    # Extract new rules
+    new_rules = []
+    rules_match = re.search(r"<!-- NEW_RULES -->\s*\n(.*?)$", response_text, re.DOTALL)
+    if rules_match:
+        rules_text = rules_match.group(1).strip()
+        if rules_text != "なし":
+            for line in rules_text.split("\n"):
+                line = line.strip().lstrip("- ").strip()
+                if "pattern:" in line and "fix:" in line:
+                    parts = line.split("|")
+                    pattern = parts[0].replace("pattern:", "").strip()
+                    fix = parts[1].replace("fix:", "").strip() if len(parts) > 1 else ""
+                    if pattern and fix:
+                        new_rules.append({"pattern": pattern, "fix": fix})
+
+    return {
+        "revised_summary": revised_summary,
+        "review_notes": review_notes,
+        "new_rules": new_rules,
+    }
 
 
 def review_summary(api_key: str, summary: dict,
@@ -120,7 +155,7 @@ def review_summary(api_key: str, summary: dict,
             if result is None:
                 if attempt == 0:
                     logger.warning("Review parse failed, retrying")
-                    prompt += "\n\n前回の出力がJSONとしてパースできませんでした。正しいJSON形式で再出力してください。"
+                    prompt += "\n\n前回の出力でセクション区切りが見つかりませんでした。必ず<!-- SECTION: キー名 -->を使ってください。"
                     continue
                 logger.warning("Review parse failed after retry, using original summary")
                 return summary

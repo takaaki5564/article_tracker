@@ -1,8 +1,5 @@
-import json
-import os
 import pytest
 import yaml
-from unittest.mock import patch, MagicMock
 from reviewer import build_review_prompt, parse_review_response, load_rules, save_new_rules
 
 
@@ -20,19 +17,28 @@ def test_build_review_prompt_includes_existing_rules():
 
 
 def test_parse_review_response_valid():
-    data = {
-        "revised_summary": {"title": "修正済み", "overview": "概要"},
-        "review_notes": ["修正1"],
-        "new_rules": [{"pattern": "p", "fix": "f"}]
-    }
-    text = f"```json\n{json.dumps(data, ensure_ascii=False)}\n```"
+    text = """<!-- SECTION: title -->
+修正済みタイトル
+
+<!-- SECTION: overview -->
+修正済み概要
+
+<!-- REVIEW_NOTES -->
+- 修正1の説明
+- 修正2の説明
+
+<!-- NEW_RULES -->
+- pattern: 略語の未定義使用 | fix: 正式名称を補足する
+"""
     result = parse_review_response(text)
-    assert result["revised_summary"]["title"] == "修正済み"
+    assert result["revised_summary"]["title"] == "修正済みタイトル"
+    assert len(result["review_notes"]) == 2
     assert len(result["new_rules"]) == 1
+    assert result["new_rules"][0]["pattern"] == "略語の未定義使用"
 
 
 def test_parse_review_response_invalid():
-    result = parse_review_response("invalid")
+    result = parse_review_response("invalid text with no markers")
     assert result is None
 
 

@@ -181,11 +181,18 @@ def split_blocks_for_api(blocks: list[dict], limit: int = NOTION_BLOCK_LIMIT) ->
 
 
 def check_duplicate(client: Client, database_id: str, url: str) -> bool:
-    results = client.databases.query(
-        database_id=database_id,
-        filter={"property": "URL", "url": {"equals": url}},
+    results = client.search(
+        filter={"property": "object", "value": "page"},
+        query=url,
     )
-    return len(results.get("results", [])) > 0
+    # Check if any result is in the target database and has matching URL
+    for page in results.get("results", []):
+        parent = page.get("parent", {})
+        if parent.get("database_id", "").replace("-", "") == database_id.replace("-", ""):
+            page_url = page.get("properties", {}).get("URL", {}).get("url", "")
+            if page_url == url:
+                return True
+    return False
 
 
 def create_notion_page(client: Client, database_id: str,

@@ -1,6 +1,5 @@
 import pytest
-from unittest.mock import patch, MagicMock
-from fetcher import Article, extract_article, create_session, validate_cookie
+from fetcher import Article, extract_article, create_session
 
 
 def _make_medium_html(title="Test Title", author="Test Author", body_text="A" * 300):
@@ -11,7 +10,7 @@ def _make_medium_html(title="Test Title", author="Test Author", body_text="A" * 
     <article>
         <h1>{title}</h1>
         <div data-testid="authorName">{author}</div>
-        <time datetime="2026-01-15">{{}}</time>
+        <time datetime="2026-01-15"></time>
         <p>{body_text}</p>
     </article>
     </body></html>
@@ -35,8 +34,9 @@ def test_extract_article_too_short():
 
 
 def test_create_session_sets_cookie():
-    """SessionにCookieが正しくセットされる"""
-    session = create_session("sid=abc123; uid=def456")
-    cookies = session.cookies.get_dict()
-    assert cookies.get("sid") == "abc123"
-    assert cookies.get("uid") == "def456"
+    """Cookie文字列がdict形式に正しく変換される"""
+    session_data = create_session("sid=abc123; uid=def456")
+    cookies = session_data["cookies"]
+    names = {c["name"]: c["value"] for c in cookies}
+    assert names["sid"] == "abc123"
+    assert names["uid"] == "def456"
